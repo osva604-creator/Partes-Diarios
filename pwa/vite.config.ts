@@ -28,8 +28,8 @@ export default defineConfig({
         start_url: './',
         scope: './',
         display: 'standalone',
-        background_color: '#f3f0e8',
-        theme_color: '#17372a',
+        background_color: '#17221d',
+        theme_color: '#19392d',
         icons: [],
       },
       workbox: {

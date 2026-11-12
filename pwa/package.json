@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "deploy": "wrangler deploy",
     "preview": "vite preview --host 0.0.0.0",
-    "typecheck": "tsc -b --pretty"
+    "typecheck": "tsc -b --pretty",
+    "test": "node --test tests/parity.test.ts",
+    "test:ui": "playwright test"
   },
   "packageManager": "npm@11.19.1",
   "dependencies": {
@@ -20,6 +22,7 @@
     "react-router-dom": "^7.1.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",

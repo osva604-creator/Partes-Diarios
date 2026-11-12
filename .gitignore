@@ -18,6 +18,8 @@ pwa/dist/
 pwa/.env.local
 pwa/.env.*.local
 pwa/*.tsbuildinfo
+pwa/test-results/
+pwa/playwright-report/
 
 # Supabase CLI local cache
 supabase/.temp/
