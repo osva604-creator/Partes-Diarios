@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Control de partes{% endblock %}</title>
+  <style>
+    :root { color-scheme: light; --ink:#1d342b; --muted:#5f7168; --line:#d8e0db; --paper:#fff; --wash:#f3f6f4; --accent:#176b4b; --danger:#8b2d20; }
+    * { box-sizing:border-box }
+    body { margin:0; background:var(--wash); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+    header, main { width:min(72rem,100% - 2rem); margin:auto }
+    header { display:flex; align-items:center; justify-content:space-between; padding:1rem 0; border-bottom:1px solid var(--line) }
+    header a, a { color:var(--accent) }
+    main { padding:1.5rem 0 4rem }
+    .card { background:var(--paper); border:1px solid var(--line); border-radius:.75rem; padding:1rem 1.25rem; margin:1rem 0 }
+    .row { display:flex; gap:1rem; flex-wrap:wrap; align-items:center }
+    .muted { color:var(--muted) }
+    .alert { border-left:4px solid #d3901c; padding:.75rem 1rem; background:#fff8e8; margin:1rem 0 }
+    .error { border-color:var(--danger); color:#5c2019; background:#fff1ef }
+    label { display:block; font-weight:600; margin:.8rem 0 .3rem }
+    input, textarea, select, button { font:inherit }
+    input, textarea, select { width:100%; border:1px solid #aab8b0; border-radius:.4rem; padding:.65rem; background:#fff; color:var(--ink) }
+    textarea { min-height:9rem; resize:vertical }
+    button { border:0; border-radius:.45rem; background:var(--accent); color:white; padding:.7rem 1rem; font-weight:650; cursor:pointer }
+    button.secondary { color:var(--ink); background:#e6ede8 }
+    table { width:100%; border-collapse:collapse }
+    th, td { text-align:left; padding:.7rem .5rem; border-bottom:1px solid var(--line); vertical-align:top }
+    @media(max-width:600px) { header { align-items:flex-start; gap:.5rem; flex-direction:column } .table-wrap { overflow-x:auto } }
+  </style>
+</head>
+<body>
+  <header><a href="{% url 'partes' %}"><strong>Partes diarios</strong></a>
+    {% if actor %}<div class="row"><a href="{% url 'partes' %}">Mis partes</a>{% if 'control.work' in actor.permissions %}<a href="{% url 'control_list' %}">Control</a>{% endif %}<span>{{ actor.display_name }}</span><form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="secondary" type="submit">Cerrar sesión</button></form></div>{% endif %}
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+</body>
+</html>

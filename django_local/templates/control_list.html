@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Bandeja · Control{% endblock %}
+{% block content %}
+<h1>Partes enviados para Control</h1>
+<p class="muted">La bandeja muestra tus partes enviados y conserva el historial de los que luego fueron retirados o anulados.</p>
+{% if documents %}<div class="table-wrap card"><table><thead><tr><th>Parte</th><th>Fecha</th><th>Estado</th><th>Revisión de Control</th><th></th></tr></thead><tbody>
+{% for item in documents %}<tr><td>{{ item.report_code }}</td><td>{{ item.report_date }}</td><td>{{ item.status }}</td><td>{% if item.revision %}v{{ item.revision }}{% else %}Sin revisar{% endif %}</td><td><a href="{% url 'control_detail' item.report_id %}">Abrir</a></td></tr>{% endfor %}
+</tbody></table></div>{% else %}<section class="card"><p>No hay partes enviados visibles en esta bandeja.</p></section>{% endif %}
+{% endblock %}

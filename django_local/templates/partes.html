@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Mis partes · Partes diarios{% endblock %}
+{% block content %}
+<h1>Mis partes diarios</h1>
+<p class="muted">Consulta de los últimos 20 partes visibles para tu sesión de Supabase.{% if 'control.work' in actor.permissions %} <a href="{% url 'control_list' %}">Abrir bandeja de Control</a>.{% endif %}</p>
+{% for parte in partes %}<section class="card"><h2>{{ parte.report_code }}</h2><p>{{ parte.report_date }} · {{ parte.document_status }}</p>
+  {% for tarea in parte.report_tasks %}<article><h3>Tarea {{ tarea.line_no }} · Operación {{ tarea.operation_code }} · {{ tarea.quantity }}</h3><p>{{ tarea.notes|default:"(sin observación)" }}</p>
+    {% for allocation in tarea.allocations %}{% if allocation.machine_code %}<p>Equipo {{ allocation.machine_code }}</p>{% endif %}{% endfor %}
+    {% for input in tarea.part_inputs %}<p>Insumo {{ input.input_code }} · {{ input.quantity }} {{ input.unit }}</p>{% endfor %}
+  </article>{% endfor %}
+</section>{% empty %}<section class="card"><p>No hay partes visibles para este usuario.</p></section>{% endfor %}
+{% endblock %}

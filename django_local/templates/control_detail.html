@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}{{ document.report_code }} · Control{% endblock %}
+{% block content %}
+<p><a href="{% url 'control_list' %}">← Bandeja de Control</a></p>
+<h1>Control · {{ document.report_code }}</h1>
+<p class="muted">Estado del original: {{ document.status }} · Revisión de Control: v{{ document.revision }}</p>
+{% if document.status != 'Enviado' %}<p class="alert">El original fue retirado o anulado. El historial puede consultarse, pero la edición está bloqueada.</p>{% endif %}
+{% if document.source_changed %}<p class="alert error" role="alert">El original cambió desde la primera revisión. Se conserva la versión de trabajo y se bloqueó el guardado.</p>{% endif %}
+{% if document.catalog_changed %}<p class="alert error" role="alert">Cambió un catálogo usado por el parte. Se conserva la versión de trabajo y se bloqueó el guardado.</p>{% endif %}
+{% if form_error %}<p class="alert error" role="alert">{{ form_error }}</p>{% endif %}
+<section class="card">
+  <h2>Original recibido</h2>
+  {% with report=document.original.report %}
+    <p><strong>{{ report.report_code }}</strong> · {{ report.report_date }} · {{ report.document_status }}</p>
+    <p>Orden de servicio: {{ report.service_order|default:"—" }}</p>
+  {% endwith %}
+  {% for row in document.original.tasks %}{% with task=row.task %}
+    <article style="border-top:1px solid var(--line);padding-top:.5rem">
+      <h3>Tarea {{ task.line_no }} · Operación {{ task.operation_code }} · {{ task.quantity }} · Lote {{ task.lot_id }}</h3>
+      <p>Fecha: {{ task.part_date }} · Frente {{ task.front_id }} · Ciclo {{ task.work_cycle_id }}</p>
+      <p><strong>Observación original:</strong> {{ task.notes|default:"(vacía)" }}</p>
+      {% if row.allocations %}<details><summary>Asignaciones ({{ row.allocations|length }})</summary><ul>{% for allocation in row.allocations %}<li>Asignación {{ allocation.id }} · Personal {{ allocation.personnel_code }} · Equipo {{ allocation.machine_code|default:"—" }} · {{ allocation.quantity }} · {{ allocation.person_hours }} horas</li>{% endfor %}</ul></details>{% endif %}
+      {% if row.inputs %}<details><summary>Insumos ({{ row.inputs|length }})</summary><ul>{% for input in row.inputs %}<li>{{ input.input_code }} · {{ input.quantity }} {{ input.unit }} · dosis {{ input.dose }}</li>{% endfor %}</ul></details>{% endif %}
+    </article>
+  {% endwith %}{% empty %}<p>El parte no tiene tareas.</p>{% endfor %}
+</section>
+<section class="card">
+  <h2>Versión de trabajo de Control</h2>
+  {% if document.can_edit %}
+  <form method="post">{% csrf_token %}
+    <input type="hidden" name="expected_revision" value="{{ initial_revision }}">
+    <input type="hidden" name="expected_source_signature" value="{{ expected_source_signature }}">
+    <input type="hidden" name="expected_catalog_signature" value="{{ expected_catalog_signature }}">
+    <label for="task_id">Tarea cuya observación vas a revisar</label>
+    <select id="task_id" name="task_id" {% if document.working_task_id %}disabled{% endif %} required>
+      {% for task in tasks %}<option value="{{ task.id }}" {% if task.id == selected_task_id %}selected{% endif %}>Tarea {{ task.line_no }} · Operación {{ task.operation_code }} · {{ task.quantity }}</option>{% endfor %}
+    </select>
+    {% if document.working_task_id %}<input type="hidden" name="task_id" value="{{ document.working_task_id }}">{% endif %}
+    <label for="observation">Observación de Control</label>
+    <textarea id="observation" name="observation" maxlength="4000">{{ observation }}</textarea>
+    <label for="reason">Motivo del cambio (obligatorio)</label>
+    <textarea id="reason" name="reason" maxlength="1000" required>{{ reason }}</textarea>
+    <p><button type="submit">Guardar revisión</button></p>
+  </form>
+  {% else %}
+    {% if document.working_task_id %}<p>Tarea {{ document.working_task_id }}</p>{% endif %}
+    <p><strong>Observación de trabajo:</strong> {{ document.working_observation|default:"(sin una revisión guardada)" }}</p>
+  {% endif %}
+</section>
+<section class="card"><h2>Historial de Control</h2>
+  {% for entry in document.history %}<article><h3>Revisión v{{ entry.revision }} · {{ entry.changed_at }}</h3><p>Usuario: {{ entry.changed_by }}</p><p><strong>Motivo:</strong> {{ entry.reason }}</p><p><strong>Antes:</strong> {{ entry.before.observation|default:"(vacía)" }}</p><p><strong>Después:</strong> {{ entry.after.observation|default:"(vacía)" }}</p></article>
+  {% empty %}<p>Todavía no hay revisiones de Control.</p>{% endfor %}
+</section>
+{% endblock %}
