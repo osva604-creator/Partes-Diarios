@@ -92,7 +92,8 @@ function drawTaskBand(page: PDFPage, task: Row, index: number, width: number, to
   const operation = task.operations?.name || task.operation_code || '-'
   const quantity = `${task.quantity ?? '-'} ${task.work_cycles?.unit || task.operations?.unit || ''}`.trim()
   const target = task.work_cycles?.target_available === false ? 'Sin dato' : task.work_cycles?.target_quantity ?? 'Sin dato'
-  const title = `T${index + 1} | ${task.operation_code || ''} - ${operation} | ${farm} / lote ${lot} | ${quantity} | Ciclo ${task.work_cycles?.cycle_no ?? '-'} | Objetivo ${target}`
+  const selective = Number(task.selective_area ?? 0) > 0 ? ` | Manchoneo/selectivo ${Number(task.selective_area).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} Ha` : ''
+  const title = `T${index + 1} | ${task.operation_code || ''} - ${operation} | ${farm} / lote ${lot} | ${quantity}${selective} | Ciclo ${task.work_cycles?.cycle_no ?? '-'} | Objetivo ${target}`
   const widths = [mm(9), mm(18), mm(15), mm(30), width - mm(72)]
   const height = Math.max(mm(7), wrapText(title, bold, 7.8, widths[4] - 8).length * 9 + 5)
   const labels = ['OS', safeText(task.report_service_order ?? ''), 'CULTIVO', crop, title]

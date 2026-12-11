@@ -33,14 +33,14 @@ async function setup(page) {
       else if (table === 'get_work_cycle_totals') data = state.cycles
       else if (table === 'create_daily_report') {
         state.payload = body
-        state.report = { id: 'report1', report_code: 'pd-parity-000001', report_date: body.p_report_date, document_status: 'Borrador', created_by: userId, pdf_version: 1, report_tasks: body.p_tasks.map((task, index) => ({ ...task, id: `task${index}`, line_no: index + 1, work_cycle_id: `cycle${index}`, lots: lot, operations: operations.find((operation) => operation.operation_code === task.operation_code), work_cycles: { cycle_no: task.start_new_cycle ? 2 : 1, unit: task.unit, target_quantity: task.target_quantity, target_available: task.target_available, allocation_mode: task.allocation_mode, status: 'Abierto' }, allocations: task.allocations.map((row) => ({ ...row, id: row.personnel_code, personnel: people.find((person) => person.employee_code === row.personnel_code) })), part_inputs: task.inputs.map((row) => ({ ...row, id: row.input_code, inputs: inputs.find((input) => input.input_code === row.input_code) })) })) }
+        state.report = { id: 'report1', report_code: 'pd-parity-000001', report_date: body.p_report_date, document_status: 'Borrador', created_by: userId, pdf_version: 1, report_tasks: body.p_tasks.map((task, index) => ({ ...task, id: `task${index}`, line_no: index + 1, work_cycle_id: `cycle${index}`, lots: lot, operations: operations.find((operation) => operation.operation_code === task.operation_code), work_cycles: { cycle_no: task.start_new_cycle ? 2 : 1, unit: task.unit, target_quantity: task.target_quantity, target_available: task.target_available, allocation_mode: task.allocation_mode, status: 'Abierto' }, allocations: task.allocations.map((row) => ({ ...row, id: row.personnel_code, personnel: people.find((person) => person.employee_code === row.personnel_code) })), part_inputs: task.inputs.map((row) => { const unit = row.dose_basis === 'AREA B' || row.dose_basis === 'AREA N' ? 'HA' : row.dose_basis === 'SURCOS' ? 'SC' : row.dose_basis; const basis = ['AREA B', 'AREA N'].includes(row.dose_basis) && task.selective_area > 0 ? task.selective_area : unit.toUpperCase() === task.unit.toUpperCase() ? task.declared_quantity : row.dose_basis === 'AREA B' ? lot.gross_area : row.dose_basis === 'AREA N' ? lot.net_area : row.dose_basis === 'SURCOS' ? lot.furrows : null; return { ...row, dose_basis_quantity: basis, actual_dose: basis > 0 ? Number(row.quantity) * (row.unit === 'TN' ? 1000 : 1) / basis : null, id: row.input_code, inputs: inputs.find((input) => input.input_code === row.input_code) } }) })) }
         state.cycles = state.report.report_tasks.map((task) => ({ cycle_id: task.work_cycle_id, accumulated: task.quantity }))
         data = [{ report_id: 'report1', report_code: state.report.report_code, report_sequence: 1, replayed: false }]
       } else if (table === 'review_daily_report') { state.report.document_status = 'Revisado'; data = 1 }
       else if (table === 'close_work_cycle') { state.report.report_tasks.forEach((task) => { if (task.work_cycle_id === body.p_cycle_id) task.work_cycles.status = 'Cerrado' }); data = null }
       else throw new Error(`Unhandled RPC ${table}`)
     } else {
-      const catalog = { farms: [{ id: 'farm1', name: 'LOS RALOS' }], lots: [lot], operations, personnel: people, machines, inputs, fronts: [{ id: 'front1', name: 'pulverización', created_by: userId, active: true }, { id: 'manual1', name: 'Carga manual', created_by: userId, active: true }], cost_centers: [{ cost_center_id: 'center1', name: 'CAÑA' }], operation_groups: [{ group_code: 'group1', name: 'TAREAS' }], cost_center_operation_groups: [{ cost_center_id: 'center1', group_code: 'group1' }], operation_group_operations: operations.map((operation) => ({ group_code: 'group1', operation_code: operation.operation_code })), operation_inputs: [], profiles: { role: 'administrador' }, daily_reports: state.report ? [state.report] : [] }
+      const catalog = { farms: [{ id: 'farm1', name: 'LOS RALOS' }], lots: [lot], operations, personnel: people, machines, inputs, fronts: [{ id: 'front1', name: 'pulverización', created_by: userId, active: true }, { id: 'manual1', name: 'Carga manual', created_by: userId, active: true }], cost_centers: [{ cost_center_id: 'center1', name: 'CAÑA' }], operation_groups: [{ group_code: 'group1', name: 'TAREAS' }], cost_center_operation_groups: [{ cost_center_id: 'center1', group_code: 'group1' }], operation_group_operations: operations.map((operation) => ({ group_code: 'group1', operation_code: operation.operation_code })), operation_inputs: [], user_preferences: [], profiles: { role: 'administrador' }, daily_reports: state.report ? [state.report] : [] }
       data = table === 'front_task_members' ? members.filter((row) => !url.searchParams.has('operation_code') || row.operation_code === url.searchParams.get('operation_code').slice(3)) : catalog[table]
       if (data === undefined) throw new Error(`Unhandled table ${table}`)
     }
@@ -60,12 +60,13 @@ test('reference sequence: dose basis, task queue, redistribution, add/remove sta
   await page.getByRole('combobox', { name: 'Frente', exact: true }).selectOption('front1')
   await expect(page.getByText('La pasada 1 ya alcanzó', { exact: false })).toBeVisible()
   await page.getByLabel('Cantidad realizada en este parte (Ha)', { exact: true }).fill('10')
+  await page.getByLabel('Manchoneo/selectivo (Ha)', { exact: false }).fill('3')
   await page.getByRole('button', { name: '2,4 D', exact: true }).click()
   await expect(page.getByRole('combobox', { name: 'Calcular dosis por', exact: true })).toHaveValue('AREA N')
   await page.getByLabel('Dosis teórica', { exact: true }).fill('2')
-  await expect(page.getByLabel('Cantidad (TN)', { exact: true })).toHaveValue('0.184')
+  await expect(page.getByLabel('Cantidad (TN)', { exact: true })).toHaveValue('0.006')
   await page.getByLabel('Cantidad (TN)', { exact: true }).fill('0.2')
-  await expect(page.locator('.dose-result b')).toHaveText('2.174')
+  await expect(page.locator('.dose-result b')).toHaveText('66.667')
   await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({ path: testInfo.outputPath('step2-dose.png'), fullPage: true })
   await page.getByRole('button', { name: 'Continuar a personal y vehículos' }).click()
@@ -102,19 +103,22 @@ test('reference sequence: dose basis, task queue, redistribution, add/remove sta
   await expect(page.getByRole('button', { name: 'Agregar otra tarea', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'Guardar parte completo', exact: true }).click()
   await expect(page.getByRole('button', { name: 'pd-parity-000001', exact: true })).toBeVisible()
-  expect(state.payload.p_tasks[0]).toMatchObject({ start_new_cycle: true, previous_cycle_id: 'previous', declared_quantity: 10 })
-  expect(state.payload.p_tasks[0].inputs[0]).toMatchObject({ dose_basis: 'AREA N', dose_basis_quantity: 92, quantity: 0.2 })
+  expect(state.payload.p_tasks[0]).toMatchObject({ start_new_cycle: true, previous_cycle_id: 'previous', declared_quantity: 10, selective_area: 3, dose_contract_version: 2 })
+  expect(state.payload.p_tasks[0].inputs[0]).toMatchObject({ dose_basis: 'AREA N', quantity: 0.2, dose_contract_version: 2 })
+  expect(state.payload.p_tasks[0].inputs[0]).not.toHaveProperty('dose_basis_quantity')
   await page.getByRole('button', { name: 'pd-parity-000001', exact: true }).click()
   const jsonDownload = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Exportar JSON', exact: true }).click()
   const json = JSON.parse(await fs.readFile(await (await jsonDownload).path(), 'utf8'))
-  expect(json.tasks[0].inputs[0].dose_basis_quantity).toBe(92)
+  expect(json.tasks[0].inputs[0].dose_basis_quantity).toBe(3)
   page.on('dialog', (dialog) => dialog.accept())
   await page.getByRole('button', { name: 'Guardar revisión', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Descargar PDF con JSON adjunto' })).toBeEnabled()
   const pdfDownload = page.waitForEvent('download')
   await page.getByRole('button', { name: 'Descargar PDF con JSON adjunto' }).click()
-  const pdf = await PDFDocument.load(await fs.readFile(await (await pdfDownload).path()))
+  const pdfPath = await (await pdfDownload).path()
+  await fs.copyFile(pdfPath, testInfo.outputPath('report-preview.pdf'))
+  const pdf = await PDFDocument.load(await fs.readFile(pdfPath))
   expect(pdf.getPageCount()).toBeGreaterThan(0)
   expect(pdf.catalog.get(PDFName.of('Names'))).toBeDefined()
   expect(state.failures).toEqual([])

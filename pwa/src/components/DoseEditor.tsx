@@ -4,8 +4,8 @@ import { defaultDoseBasis, doseBasisLabel, doseBasisOptions, inputSnapshot } fro
 import type { DoseLot, DoseOperation, InputDraft } from '../lib/parity'
 
 type InputItem = { input_code: string; description: string; unit: string }
-export function DoseEditor({ lot, operation, operations, inputs, lines, declared, frequent, onChange }: {
-  lot: DoseLot; operation: DoseOperation; operations: { unit: string; unit_description?: string }[]; inputs: InputItem[]; lines: InputDraft[]; declared: number; frequent: string[]; onChange: (lines: InputDraft[]) => void
+export function DoseEditor({ lot, operation, operations, inputs, lines, declared, frequent, selectiveArea = 0, onChange }: {
+  lot: DoseLot; operation: DoseOperation; operations: { unit: string; unit_description?: string }[]; inputs: InputItem[]; lines: InputDraft[]; declared: number; frequent: string[]; selectiveArea?: number; onChange: (lines: InputDraft[]) => void
 }) {
   const units = [...new Set(operations.map((item) => item.unit))]
   const descriptions = Object.fromEntries(operations.map((item) => [item.unit, item.unit_description || item.unit]))
@@ -22,7 +22,7 @@ export function DoseEditor({ lot, operation, operations, inputs, lines, declared
     <div className="frequent-inputs"><small>Productos frecuentes</small><div>{frequent.map((code) => { const item = inputs.find((input) => input.input_code === code); return item && <button type="button" className="secondary-button" key={code} disabled={lines.some((line) => line.input_code === code)} onClick={() => add(code)}><Leaf size={13} /> {item.description}</button> })}</div></div>
     {lines.length > 0 && <small className="helper-text">Insumos agregados</small>}
     {lines.map((line, index) => {
-      const snapshot = inputSnapshot(line, lot, declared, operation.unit, suggested)
+      const snapshot = inputSnapshot(line, lot, declared, operation.unit, suggested, selectiveArea)
       const item = inputs.find((input) => input.input_code === line.input_code)
       const basis = line.dose_basis || suggested
       return <div className="input-dose-card" key={line.input_code}>

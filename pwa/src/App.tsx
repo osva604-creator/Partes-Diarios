@@ -6,7 +6,7 @@ import { CatalogSelect } from './components/CatalogSelect'
 import { DoseEditor } from './components/DoseEditor'
 import { StaffEditor } from './components/StaffEditor'
 import { LotProgress } from './components/LotProgress'
-import { defaultDoseBasis, doseBasisLabel, doseBasisOptions, doseBasisQuantity, inputSnapshot, cycleProjection, calculateActualInputDose } from './lib/parity'
+import { defaultDoseBasis, doseBasisLabel, doseBasisOptions, doseBasisQuantity, inputSnapshot, cycleProjection, calculateActualInputDose, selectiveDoseWarning, validateSelectiveArea, supportsSelectiveArea, DOSE_CONTRACT_VERSION } from './lib/parity'
 import { parseQuickEntry } from './lib/quickEntry'
 import { buildDailyReportPdf } from './lib/reportPdf'
 import type { InputDraft, CycleContext } from './lib/parity'
@@ -148,6 +148,7 @@ export default function App() {
   const [frontId, setFrontId] = useState('')
   const [targetQuantity, setTargetQuantity] = useState('')
   const [quantity, setQuantity] = useState('')
+  const [selectiveArea, setSelectiveArea] = useState('0')
   const [selectedPeople, setSelectedPeople] = useState<string[]>([])
   const [notes, setNotes] = useState('')
   const [savedReport, setSavedReport] = useState<{ report_code: string } | null>(null)
@@ -290,15 +291,29 @@ export default function App() {
   const loadReports = useCallback(async () => {
     if (!supabase || !session) return
     setLoading(true)
-    const { data, error } = await supabase.from('daily_reports').select('id,report_code,report_sequence,report_date,service_order,document_status,pdf_version,created_by,created_at,reviewed_at,sent_at,annulled_at,annulled_by,annulment_reason,report_tasks(id,line_no,quantity,declared_quantity,crop,notes,cost_center_context,catalog_snapshot,lot_id,operation_code,work_cycle_id,front_id,fronts(id,name),lots(id,farm_id,lot_code,lot_name,crop,variety,net_area,gross_area,furrows,farms(name)),operations(operation_code,name,unit,unit_description,source_data,task_type,machine_groups),work_cycles(cycle_no,target_quantity,target_available,unit,allocation_mode,status),allocations(id,personnel_code,machine_code,attendance,quantity,replacement_code,front_id,person_hours,machine_start_time,machine_end_time,personnel:personnel!allocations_personnel_code_fkey(employee_code,full_name),machines(machine_code,brand,model,operational_group)),part_inputs(id,input_code,dose,quantity,unit,dose_basis,dose_basis_quantity,actual_dose,inputs(input_code,description)))').order('report_date', { ascending: false }).limit(500)
-    if (error) setNotice({ kind: 'error', text: `No se pudieron cargar los partes permitidos por tu cuenta: ${error.message}` })
+    const pageSize = 500
+    let offset = 0
+    const next: ReportRow[] = []
+    let loadError: { message: string } | null = null
+    while (true) {
+      let request = supabase.from('daily_reports').select('id,report_code,report_sequence,report_date,service_order,document_status,pdf_version,created_by,created_at,reviewed_at,sent_at,annulled_at,annulled_by,annulment_reason,report_tasks(id,line_no,quantity,declared_quantity,selective_area,dose_contract_version,crop,notes,cost_center_context,catalog_snapshot,lot_id,operation_code,work_cycle_id,front_id,fronts(id,name),lots(id,farm_id,lot_code,lot_name,crop,variety,net_area,gross_area,furrows,farms(name)),operations(operation_code,name,unit,unit_description,source_data,task_type,machine_groups),work_cycles(cycle_no,target_quantity,target_available,unit,allocation_mode,status),allocations(id,personnel_code,machine_code,attendance,quantity,replacement_code,front_id,person_hours,machine_start_time,machine_end_time,personnel:personnel!allocations_personnel_code_fkey(employee_code,full_name),machines(machine_code,brand,model,operational_group)),part_inputs(id,input_code,dose,quantity,unit,dose_basis,dose_basis_quantity,actual_dose,dose_contract_version,inputs(input_code,description)))').order('report_date', { ascending: false }).order('id', { ascending: false }).range(offset, offset + pageSize - 1)
+      if (reportFrom) request = request.gte('report_date', reportFrom)
+      if (reportTo) request = request.lte('report_date', reportTo)
+      if (reportStatusFilter !== 'Todos') request = request.eq('document_status', reportStatusFilter)
+      const { data, error } = await request
+      if (error) { loadError = error; break }
+      const page = data ?? []
+      next.push(...page)
+      if (page.length < pageSize) break
+      offset += pageSize
+    }
+    if (loadError) setNotice({ kind: 'error', text: `No se pudieron cargar los partes permitidos por tu cuenta: ${loadError.message}` })
     else {
-      const next = data ?? []
       setReports(next)
       setSelectedReport((current) => current ? next.find((report) => report.id === current.id) ?? current : current)
     }
     setLoading(false)
-  }, [session])
+  }, [session, reportFrom, reportTo, reportStatusFilter])
 
   useEffect(() => { if (section === 'reports' || section === 'sent' || section === 'annulled') void loadReports() }, [section, loadReports])
 
@@ -660,7 +675,11 @@ export default function App() {
     event.preventDefault()
     if (!supabase || !selectedOperation || !selectedLot || !selectedFront) return
     const people = selectedPeople
-    const inputSnapshots = inputLines.map((line) => inputSnapshot(line, selectedLot, Number(quantity), currentUnit, defaultDoseBasis(selectedLot, selectedOperation, catalogs.operations.map((item) => item.unit))))
+    const selectiveAreaValue = Number(selectiveArea || 0)
+    if (!validateSelectiveArea(selectiveAreaValue)) {
+      setNotice({ kind: 'error', text: 'El manchoneo/selectivo debe ser cero o positivo y avanzar de a 0,1 Ha.' }); return
+    }
+    const inputSnapshots = inputLines.map((line) => inputSnapshot(line, selectedLot, Number(quantity), currentUnit, defaultDoseBasis(selectedLot, selectedOperation, catalogs.operations.map((item) => item.unit)), selectiveAreaValue))
     if (people.length === 0) {
       setNotice({ kind: 'error', text: 'Seleccioná al menos una persona.' }); return
     }
@@ -760,6 +779,8 @@ export default function App() {
       front_id: frontId,
       quantity: taskQuantity,
       declared_quantity: Number(quantity),
+      selective_area: selectiveAreaValue,
+      dose_contract_version: DOSE_CONTRACT_VERSION,
       cycle_warning: activeCycleContext?.completed_open_cycle ? `La pasada ${activeCycleContext.open_cycle?.cycle_no} alcanzó el objetivo. Esta carga se guardará como pasada ${activeCycleContext.next_cycle_no}.` : '',
       start_new_cycle: activeCycleContext?.completed_open_cycle ?? false,
       previous_cycle_id: activeCycleContext?.completed_open_cycle ? activeCycleContext.open_cycle?.id : null,
@@ -788,7 +809,7 @@ export default function App() {
       setNewPartStep(4)
       setNotice({ kind: 'success', text: `Tarea agregada al borrador (${draftTasks.length + 1}). Revisá el parte completo antes de guardarlo.` })
     }
-    setQuantity(''); setNotes(''); setInputLines([])
+    setQuantity(''); setSelectiveArea('0'); setNotes(''); setInputLines([])
     return
   }
 
@@ -815,11 +836,20 @@ export default function App() {
     const fingerprint = JSON.stringify({ reportDate, serviceOrder: serviceOrder.trim(), tasks: draftTasks })
     const idempotencyKey = draftIdempotencyKey && draftFingerprint === fingerprint ? draftIdempotencyKey : crypto.randomUUID()
     setDraftIdempotencyKey(idempotencyKey); setDraftFingerprint(fingerprint)
+    const rpcTasks = draftTasks.map((task) => {
+      const taskInputs = (task.inputs ?? []) as Record<string, unknown>[]
+      const costCenter = (task.cost_center_context ?? {}) as Record<string, unknown>
+      return {
+        ...task,
+        cost_center_context: { ...costCenter, _dose_contract_version: DOSE_CONTRACT_VERSION, _selective_area_v2: Number(task.selective_area ?? 0) },
+        inputs: taskInputs.map(({ dose_basis_quantity: _doseBasisQuantity, ...input }) => input),
+      }
+    })
     const { data, error } = await supabase.rpc('create_daily_report', {
       p_idempotency_key: idempotencyKey,
       p_report_date: reportDate,
       p_service_order: serviceOrder.trim(),
-      p_tasks: draftTasks,
+      p_tasks: rpcTasks,
     })
     if (error) {
       setNotice({ kind: 'error', text: `No se pudo guardar el parte: ${error.message}` })
@@ -847,12 +877,12 @@ export default function App() {
     const installationId = localStorage.getItem('parte-diario-installation-id') || crypto.randomUUID()
     localStorage.setItem('parte-diario-installation-id', installationId)
     const payload = {
-      schema: 'asistente-parte-diario', schema_version: 1, source_id: installationId,
+      schema: 'asistente-parte-diario', schema_version: 1, dose_contract_version: DOSE_CONTRACT_VERSION, source_id: installationId,
         report: { report_code: report.report_code, created_by: report.created_by, report_date: report.report_date, service_order: report.service_order, document_status: report.document_status },
       tasks: (report.report_tasks ?? []).map((task: ReportRow) => ({
-        part: { lot_key: task.lot_id, operation_key: task.operation_code, unit: task.work_cycles?.unit ?? task.operations?.unit ?? '', allocation_mode: task.work_cycles?.allocation_mode ?? 'Total a repartir', quantity: Number(task.quantity), declared_quantity: task.declared_quantity ?? null, crop: task.crop ?? '', notes: task.notes ?? '', target_quantity: task.work_cycles?.target_available === false ? null : task.work_cycles?.target_quantity ?? null, cycle_no: task.work_cycles?.cycle_no ?? null, cost_center_context: task.cost_center_context ?? {} },
+        part: { lot_key: task.lot_id, operation_key: task.operation_code, unit: task.work_cycles?.unit ?? task.operations?.unit ?? '', allocation_mode: task.work_cycles?.allocation_mode ?? 'Total a repartir', quantity: Number(task.quantity), declared_quantity: task.declared_quantity ?? null, selective_area: Number(task.selective_area ?? 0), dose_contract_version: task.dose_contract_version ?? 1, crop: task.crop ?? '', notes: task.notes ?? '', target_quantity: task.work_cycles?.target_available === false ? null : task.work_cycles?.target_quantity ?? null, cycle_no: task.work_cycles?.cycle_no ?? null, cost_center_context: task.cost_center_context ?? {} },
         allocations: (task.allocations ?? []).map((allocation: ReportRow) => ({ personnel_key: allocation.personnel_code, machine_key: allocation.machine_code, attendance: allocation.attendance, quantity: Number(allocation.quantity), replacement_key: allocation.replacement_code, person_hours: Number(allocation.person_hours), machine_start_time: allocation.machine_start_time, machine_end_time: allocation.machine_end_time })),
-        inputs: (task.part_inputs ?? []).map((input: ReportRow) => ({ input_key: input.input_code, dose: Number(input.dose), quantity: Number(input.quantity), unit: input.unit, dose_basis: input.dose_basis || '', dose_basis_quantity: input.dose_basis_quantity ?? null, actual_dose: input.actual_dose ?? null })),
+      inputs: (task.part_inputs ?? []).map((input: ReportRow) => ({ input_key: input.input_code, dose: Number(input.dose), quantity: Number(input.quantity), unit: input.unit, dose_basis: input.dose_basis || '', dose_basis_quantity: input.dose_basis_quantity ?? null, actual_dose: input.actual_dose ?? null, dose_contract_version: input.dose_contract_version ?? 1 })),
         catalogs: { lot: task.lots ?? {}, operation: task.operations ?? {}, people: Object.fromEntries((task.allocations ?? []).map((row: ReportRow) => [row.personnel_code, row.personnel ?? {}])), machines: Object.fromEntries((task.allocations ?? []).filter((row: ReportRow) => row.machine_code).map((row: ReportRow) => [row.machine_code, row.machines ?? {}])), inputs: Object.fromEntries((task.part_inputs ?? []).map((row: ReportRow) => [row.input_code, row.inputs ?? {}])) },
       })),
     }
@@ -928,13 +958,18 @@ export default function App() {
   async function saveReportCorrection() {
     if (!supabase || appRole !== 'administrador' || !correctionDraft) return
     const report = correctionDraft
+    if ((report.report_tasks ?? []).some((task: ReportRow) => !validateSelectiveArea(Number(task.selective_area ?? 0)))) {
+      setNotice({ kind: 'error', text: 'El manchoneo/selectivo debe ser cero o positivo y avanzar de a 0,1 Ha.' }); return
+    }
     const tasks = (report.report_tasks ?? []).map((task: ReportRow) => ({
+      dose_contract_version: Number(task.dose_contract_version ?? (Number(task.selective_area ?? 0) > 0 ? DOSE_CONTRACT_VERSION : 1)),
       task_id: task.id,
       quantity: Number(task.quantity),
       declared_quantity: task.declared_quantity ?? null,
+      selective_area: Number(task.selective_area ?? 0),
       crop: task.crop ?? '',
       notes: task.notes ?? '',
-      cost_center_context: task.cost_center_context ?? {},
+      cost_center_context: { ...(task.cost_center_context ?? {}), _dose_contract_version: Number(task.dose_contract_version ?? (Number(task.selective_area ?? 0) > 0 ? DOSE_CONTRACT_VERSION : 1)), _selective_area_v2: Number(task.selective_area ?? 0) },
       allocations: (task.allocations ?? []).map((row: ReportRow) => ({
         allocation_id: row.id, personnel_code: row.personnel_code, machine_code: row.machine_code ?? '',
         attendance: row.attendance, quantity: Number(row.quantity), replacement_code: row.replacement_code ?? '',
@@ -984,7 +1019,7 @@ export default function App() {
     const updated = { ...row, ...patch }
     if (Object.hasOwn(patch, 'dose_basis')) {
       const lot = { ...task.lots, ...task.catalog_snapshot?.lot }
-      updated.dose_basis_quantity = doseBasisQuantity(updated.dose_basis, lot, Number(task.declared_quantity ?? task.quantity), task.work_cycles?.unit || task.operations?.unit || '')
+      updated.dose_basis_quantity = doseBasisQuantity(updated.dose_basis, lot, Number(task.declared_quantity ?? task.quantity), task.work_cycles?.unit || task.operations?.unit || '', Number(task.selective_area ?? 0), Number(task.dose_contract_version ?? 1))
     }
     const basis = Number(updated.dose_basis_quantity)
     updated.actual_dose = basis > 0 ? calculateActualInputDose(Number(updated.quantity), basis, updated.unit) : null
@@ -1039,12 +1074,14 @@ export default function App() {
     setCorrectionDraft((current) => current && ({ ...current, report_tasks: current.report_tasks.map((task: ReportRow) => {
       if (task.id !== taskId) return task
       const updated = { ...task, ...patch }
+      if (Object.hasOwn(patch, 'selective_area') && Number(updated.selective_area) > 0) updated.dose_contract_version = DOSE_CONTRACT_VERSION
       if (Object.hasOwn(patch, 'quantity') && task.work_cycles?.allocation_mode === 'Total a repartir') updated.declared_quantity = Number(patch.quantity)
-      if (Object.hasOwn(patch, 'declared_quantity') || (Object.hasOwn(patch, 'quantity') && task.work_cycles?.allocation_mode === 'Total a repartir')) {
+      if (Object.hasOwn(patch, 'declared_quantity') || Object.hasOwn(patch, 'selective_area') || (Object.hasOwn(patch, 'quantity') && task.work_cycles?.allocation_mode === 'Total a repartir')) {
         updated.part_inputs = (task.part_inputs ?? []).map((input: ReportRow) => {
-          if (!input.dose_basis || input.dose_basis.toUpperCase() !== (task.work_cycles?.unit || task.operations?.unit || '').toUpperCase()) return input
-          const basis = Number(updated.declared_quantity)
-          return { ...input, dose_basis_quantity: basis > 0 ? basis : null, actual_dose: basis > 0 ? calculateActualInputDose(Number(input.quantity), basis, input.unit) : null }
+          if (!input.dose_basis) return input
+          const lot = { gross_area: Number(task.lots?.gross_area ?? task.catalog_snapshot?.lot?.gross_area) || null, net_area: Number(task.lots?.net_area ?? task.catalog_snapshot?.lot?.net_area) || null, furrows: Number(task.lots?.furrows ?? task.catalog_snapshot?.lot?.furrows) || null }
+          const basis = doseBasisQuantity(input.dose_basis, lot, Number(updated.declared_quantity ?? updated.quantity), task.work_cycles?.unit || task.operations?.unit || '', Number(updated.selective_area ?? 0), Number(updated.dose_contract_version ?? 1))
+          return { ...input, dose_basis_quantity: basis != null && basis > 0 ? basis : null, actual_dose: basis != null && basis > 0 ? calculateActualInputDose(Number(input.quantity), basis, input.unit) : null }
         })
       }
       return updated
@@ -1117,7 +1154,7 @@ export default function App() {
         {section !== 'sent' && section !== 'annulled' && <label>Estado<select value={reportStatusFilter} onChange={(event) => setReportStatusFilter(event.target.value)}><option>Todos</option>{['Borrador', 'Corregido', 'Revisado'].map((status) => <option key={status}>{status}</option>)}</select></label>}
         <label className="report-search">Buscar<input type="search" value={reportSearch} onChange={(event) => setReportSearch(event.target.value)} placeholder="ID, finca, lote, tarea, personal o insumo" /></label>
         <details className="report-more"><summary>Más</summary><label>ID de parte<input value={reportIdFilter} onChange={(event) => setReportIdFilter(event.target.value)} placeholder="Ej.: parte-0001" /></label><button type="button" className="secondary-button" onClick={() => { setReportFrom(''); setReportTo(''); setReportSearch(''); setReportIdFilter(''); setReportFarmFilter('Todas'); setReportLotFilter('Todos'); setReportOperationFilter('Todas'); setReportStatusFilter('Todos') }}>Limpiar filtros</button></details>
-      </div>{selectedReport ? <article className="report-detail"><div className="front-editor-heading"><div><h2>{selectedReport.report_code}</h2><p>{selectedReport.report_date} · Orden {selectedReport.service_order || '—'} · {selectedReport.document_status}</p></div><button className="secondary-button" onClick={() => { setSelectedReport(null); setCorrectionDraft(null) }}>Volver a resultados</button></div>{correctionDraft && <section className="report-task-detail"><h3>Corrección de {correctionDraft.report_code}</h3><p>Podés quitar tareas; el resto de la información del parte se conserva. El guardado es atómico y crea una instantánea previa.</p><div className="field-grid two"><label>Fecha<input type="date" value={correctionDraft.report_date} onChange={(event) => setCorrectionDraft({ ...correctionDraft, report_date: event.target.value })} /></label><label>Orden de servicio<input value={correctionDraft.service_order ?? ''} onChange={(event) => setCorrectionDraft({ ...correctionDraft, service_order: event.target.value })} /></label></div>{correctionDraft.report_tasks.filter((task: ReportRow) => !(correctionDraft.deleted_task_ids ?? []).includes(task.id)).map((task: ReportRow, index: number) => <section className="report-task-detail" key={task.id}><div className="front-editor-heading"><h4>{index + 1}. {task.lots?.lot_code} · {task.operations?.name}</h4><button type="button" className="secondary-button danger-button" onClick={() => removeCorrectionTask(task.id)}>Quitar tarea</button></div><div className="field-grid two"><label>Cantidad<input type="number" min={(task.work_cycles?.unit ?? task.operations?.unit ?? '').toUpperCase() === 'SC' ? '1' : '0.001'} step={(task.work_cycles?.unit ?? task.operations?.unit ?? '').toUpperCase() === 'SC' ? '1' : '0.001'} value={task.quantity} onChange={(event) => patchCorrectionTask(task.id, { quantity: event.target.value })} /></label>{task.work_cycles?.allocation_mode === 'Cantidad individual' && <label>Cantidad declarada por persona<input type="number" min="0.001" step="0.001" value={task.declared_quantity ?? ''} onChange={(event) => patchCorrectionTask(task.id, { declared_quantity: event.target.value || null })} /></label>}<label>Cultivo<input value={task.crop ?? ''} onChange={(event) => patchCorrectionTask(task.id, { crop: event.target.value })} /></label><label className="full-field">Observaciones<textarea rows={2} value={task.notes ?? ''} onChange={(event) => patchCorrectionTask(task.id, { notes: event.target.value })} /></label></div><h5>Personal y maquinaria</h5>{(task.allocations ?? []).map((row: ReportRow) => <div className="field-grid two" key={row.id}><label>Persona<select value={row.personnel_code} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { personnel_code: event.target.value })}>{catalogs.personnel.map((person) => <option key={person.employee_code} value={person.employee_code}>{person.employee_code} · {person.full_name}</option>)}</select></label><label>Estado<select value={row.attendance} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { attendance: event.target.value, quantity: event.target.value === 'Ausente' ? 0 : row.quantity })}><option>Presente</option><option>Ausente</option><option>Cantidad fija</option></select></label><label>Cantidad<input type="number" min="0" step="0.001" disabled={row.attendance === 'Ausente'} value={row.quantity} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { quantity: event.target.value })} /></label><label>Reemplazo<input list={`replacement-${row.id}`} value={row.replacement_code ?? ''} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { replacement_code: event.target.value })} /><datalist id={`replacement-${row.id}`}>{catalogs.personnel.map((person) => <option key={person.employee_code} value={person.employee_code}>{person.full_name}</option>)}</datalist></label><label>Horas<input type="number" min="0" max="48" step="0.25" value={row.person_hours} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { person_hours: event.target.value })} /></label><label>Máquina<select value={row.machine_code ?? ''} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { machine_code: event.target.value })}><option value="">Sin maquinaria</option>{catalogs.machines.map((machine) => <option key={machine.machine_code} value={machine.machine_code}>{machine.machine_code} · {machine.brand} {machine.model}</option>)}</select></label><label>Lectura inicial<input type="number" min="0" step="1" value={row.machine_start_time ?? ''} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { machine_start_time: event.target.value || null })} /></label><label>Lectura final<input type="number" min="0" step="1" value={row.machine_end_time ?? ''} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { machine_end_time: event.target.value || null })} /></label></div>)}<h5>Insumos</h5>{(task.part_inputs ?? []).map((row: ReportRow) => <div className="saved-input-edit" key={row.id}>
+      </div>{selectedReport ? <article className="report-detail"><div className="front-editor-heading"><div><h2>{selectedReport.report_code}</h2><p>{selectedReport.report_date} · Orden {selectedReport.service_order || '—'} · {selectedReport.document_status}</p></div><button className="secondary-button" onClick={() => { setSelectedReport(null); setCorrectionDraft(null) }}>Volver a resultados</button></div>{correctionDraft && <section className="report-task-detail"><h3>Corrección de {correctionDraft.report_code}</h3><p>Podés quitar tareas; el resto de la información del parte se conserva. El guardado es atómico y crea una instantánea previa.</p><div className="field-grid two"><label>Fecha<input type="date" value={correctionDraft.report_date} onChange={(event) => setCorrectionDraft({ ...correctionDraft, report_date: event.target.value })} /></label><label>Orden de servicio<input value={correctionDraft.service_order ?? ''} onChange={(event) => setCorrectionDraft({ ...correctionDraft, service_order: event.target.value })} /></label></div>{correctionDraft.report_tasks.filter((task: ReportRow) => !(correctionDraft.deleted_task_ids ?? []).includes(task.id)).map((task: ReportRow, index: number) => <section className="report-task-detail" key={task.id}><div className="front-editor-heading"><h4>{index + 1}. {task.lots?.lot_code} · {task.operations?.name}</h4><button type="button" className="secondary-button danger-button" onClick={() => removeCorrectionTask(task.id)}>Quitar tarea</button></div><div className="field-grid two"><label>Cantidad<input type="number" min={(task.work_cycles?.unit ?? task.operations?.unit ?? '').toUpperCase() === 'SC' ? '1' : '0.001'} step={(task.work_cycles?.unit ?? task.operations?.unit ?? '').toUpperCase() === 'SC' ? '1' : '0.001'} value={task.quantity} onChange={(event) => patchCorrectionTask(task.id, { quantity: event.target.value })} /></label>{task.work_cycles?.allocation_mode === 'Cantidad individual' && <label>Cantidad declarada por persona<input type="number" min="0.001" step="0.001" value={task.declared_quantity ?? ''} onChange={(event) => patchCorrectionTask(task.id, { declared_quantity: event.target.value || null })} /></label>}<label>Cultivo<input value={task.crop ?? ''} onChange={(event) => patchCorrectionTask(task.id, { crop: event.target.value })} /></label><label className="full-field">Observaciones<textarea rows={2} value={task.notes ?? ''} onChange={(event) => patchCorrectionTask(task.id, { notes: event.target.value })} /></label><label>Manchoneo/selectivo (Ha)<input type="number" min="0" step="0.1" value={task.selective_area ?? 0} onChange={(event) => patchCorrectionTask(task.id, { selective_area: event.target.value === "" ? 0 : Number(event.target.value) })} /><small>Sólo se utiliza para el cálculo de dosis e insumos.</small></label></div><h5>Personal y maquinaria</h5>{(task.allocations ?? []).map((row: ReportRow) => <div className="field-grid two" key={row.id}><label>Persona<select value={row.personnel_code} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { personnel_code: event.target.value })}>{catalogs.personnel.map((person) => <option key={person.employee_code} value={person.employee_code}>{person.employee_code} · {person.full_name}</option>)}</select></label><label>Estado<select value={row.attendance} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { attendance: event.target.value, quantity: event.target.value === 'Ausente' ? 0 : row.quantity })}><option>Presente</option><option>Ausente</option><option>Cantidad fija</option></select></label><label>Cantidad<input type="number" min="0" step="0.001" disabled={row.attendance === 'Ausente'} value={row.quantity} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { quantity: event.target.value })} /></label><label>Reemplazo<input list={`replacement-${row.id}`} value={row.replacement_code ?? ''} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { replacement_code: event.target.value })} /><datalist id={`replacement-${row.id}`}>{catalogs.personnel.map((person) => <option key={person.employee_code} value={person.employee_code}>{person.full_name}</option>)}</datalist></label><label>Horas<input type="number" min="0" max="48" step="0.25" value={row.person_hours} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { person_hours: event.target.value })} /></label><label>Máquina<select value={row.machine_code ?? ''} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { machine_code: event.target.value })}><option value="">Sin maquinaria</option>{catalogs.machines.map((machine) => <option key={machine.machine_code} value={machine.machine_code}>{machine.machine_code} · {machine.brand} {machine.model}</option>)}</select></label><label>Lectura inicial<input type="number" min="0" step="1" value={row.machine_start_time ?? ''} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { machine_start_time: event.target.value || null })} /></label><label>Lectura final<input type="number" min="0" step="1" value={row.machine_end_time ?? ''} onChange={(event) => patchCorrectionRow(task.id, 'allocations', row.id, { machine_end_time: event.target.value || null })} /></label></div>)}<h5>Insumos</h5>{(task.part_inputs ?? []).map((row: ReportRow) => <div className="saved-input-edit" key={row.id}>
                 <label>Producto<select value={row.input_code} onChange={(event) => patchCorrectionInput(task, row, { input_code: event.target.value, unit: catalogs.inputs.find((input) => input.input_code === event.target.value)?.unit || row.unit })}>{catalogs.inputs.map((input) => <option key={input.input_code} value={input.input_code}>{input.description}</option>)}</select></label>
                 <label>Calcular dosis por<select value={row.dose_basis || ''} onChange={(event) => patchCorrectionInput(task, row, { dose_basis: event.target.value })}><option value="">Base no registrada</option>{doseBasisOptions({ ...task.lots, ...task.catalog_snapshot?.lot }, catalogs.operations.map((operation) => operation.unit), row.dose_basis).map((basis) => <option key={basis} value={basis}>{doseBasisLabel(basis, Object.fromEntries(catalogs.operations.map((operation) => [operation.unit, operation.unit_description])))}</option>)}</select><small>Base guardada: {row.dose_basis_quantity ?? 'Sin dato'}</small></label>
                 <label>Dosis teórica<input type="number" min="0" step="0.001" value={row.dose} onChange={(event) => patchCorrectionInput(task, row, { dose: event.target.value })} /></label>
@@ -1168,8 +1205,8 @@ export default function App() {
           {draftTasks.length > 0 ? <section className="form-section draft-review">
             <h2>Tareas del parte</h2>
             {draftTasks.filter((task) => task.cycle_warning).map((task) => <div className="notice warning" key={String(task.lot_id) + String(task.operation_code)}>{String(task.operation_code)} — {String(task.cycle_warning)}</div>)}
-            <div className="daily-table-wrap staged-table-wrap"><table className="daily-table staged-table"><thead><tr><th>✓</th><th>Tarea</th><th>Cultivo</th><th>Finca</th><th>Lote</th><th>Frente</th><th>Cantidad</th><th>Unidad</th><th>Personas</th></tr></thead><tbody>
-              {draftTasks.map((task) => { const key = task.front_id + ':' + task.lot_id + ':' + task.operation_code; const lot = catalogs.lots.find((item) => item.id === task.lot_id); const operation = catalogs.operations.find((item) => item.operation_code === task.operation_code); const front = catalogs.fronts.find((item) => item.id === task.front_id); const allocations = Array.isArray(task.allocations) ? task.allocations as ReportRow[] : []; return <tr key={key}><td><input type="checkbox" aria-label={'Seleccionar tarea ' + (operation?.name ?? '') + ' para quitar'} checked={selectedDraftKeys.includes(key)} onChange={(event) => setSelectedDraftKeys((current) => event.target.checked ? [...current, key] : current.filter((item) => item !== key))} /></td><td>{operation?.name ?? String(task.operation_code)}</td><td>{lot?.crop || '—'}</td><td>{catalogs.farms.find((item) => item.id === lot?.farm_id)?.name ?? '—'}</td><td>{lot?.lot_code ?? '—'}</td><td>{front?.name === 'Carga manual' ? 'Manual' : front?.name ?? '—'}</td><td>{String(task.quantity)}</td><td>{String(task.unit)}</td><td>{allocations.length}</td></tr> })}
+            <div className="daily-table-wrap staged-table-wrap"><table className="daily-table staged-table"><thead><tr><th>✓</th><th>Tarea</th><th>Cultivo</th><th>Finca</th><th>Lote</th><th>Frente</th><th>Cantidad</th><th>Unidad</th><th>Manchoneo/selectivo</th><th>Personas</th></tr></thead><tbody>
+              {draftTasks.map((task) => { const key = task.front_id + ':' + task.lot_id + ':' + task.operation_code; const lot = catalogs.lots.find((item) => item.id === task.lot_id); const operation = catalogs.operations.find((item) => item.operation_code === task.operation_code); const front = catalogs.fronts.find((item) => item.id === task.front_id); const allocations = Array.isArray(task.allocations) ? task.allocations as ReportRow[] : []; return <tr key={key}><td><input type="checkbox" aria-label={'Seleccionar tarea ' + (operation?.name ?? '') + ' para quitar'} checked={selectedDraftKeys.includes(key)} onChange={(event) => setSelectedDraftKeys((current) => event.target.checked ? [...current, key] : current.filter((item) => item !== key))} /></td><td>{operation?.name ?? String(task.operation_code)}</td><td>{lot?.crop || '—'}</td><td>{catalogs.farms.find((item) => item.id === lot?.farm_id)?.name ?? '—'}</td><td>{lot?.lot_code ?? '—'}</td><td>{front?.name === 'Carga manual' ? 'Manual' : front?.name ?? '—'}</td><td>{String(task.quantity)}</td><td>{String(task.unit)}</td><td>{Number(task.selective_area ?? 0).toLocaleString('es-AR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} Ha</td><td>{allocations.length}</td></tr> })}
             </tbody></table></div>
             <div className="form-actions review-actions">
               <button className="primary-button" type="button" disabled={loading} onClick={() => void submitDraft()}>{loading ? 'Guardando…' : 'Guardar parte completo'}</button>
@@ -1228,6 +1265,8 @@ export default function App() {
             {cycleLoading && <p className="helper-text" role="status">Consultando avance…</p>}
             {activeCycleContext?.completed_open_cycle && <div className="notice warning">La pasada {activeCycleContext.open_cycle?.cycle_no} ya alcanzó {formatInputAmount(activeCycleContext.accumulated)} {currentUnit} sobre un objetivo de {formatInputAmount(Number(activeCycleContext.target_quantity))} {currentUnit}. Esta carga se guardará como pasada {activeCycleContext.next_cycle_no}. Verificá que realmente corresponda repetir la tarea; la advertencia no impide continuar.</div>}
             <label className="quantity-label">{usesSharedTotal ? `Cantidad realizada en este parte (${currentUnit})` : `Cantidad por persona (${currentUnit})`}<input type="number" inputMode="decimal" min={currentUnit.toUpperCase() === 'SC' ? '1' : '0.001'} step={currentUnit.toUpperCase() === 'SC' ? '1' : '0.001'} value={quantity} onChange={(event) => setQuantity(event.target.value)} placeholder="Ingresá la cantidad" /></label>
+            {supportsSelectiveArea(selectedOperation) && <label>Manchoneo/selectivo (Ha)<input type="number" min="0" step="0.1" value={selectiveArea} onChange={(event) => setSelectiveArea(event.target.value)} /><small>Sólo se utiliza para el cálculo de dosis e insumos.</small></label>}
+            {supportsSelectiveArea(selectedOperation) && selectiveDoseWarning(Number(selectiveArea || 0), Number(quantity || 0)) && <div className="notice warning">La superficie selectiva supera la cantidad declarada de la tarea en más de 0,01 Ha.</div>}
             <LotProgress projection={projection} unit={currentUnit} shared={usesSharedTotal} />
             <label className="task-notes-label">Observaciones<input value={notes} onChange={(event) => setNotes(event.target.value)} /></label>
           </>}
@@ -1253,7 +1292,7 @@ export default function App() {
             <div className="form-actions"><button type="button" className="secondary-button" onClick={() => setStaffDialog(null)}>Cancelar</button><button type="button" className="primary-button" disabled={!staffDialog.personnel} onClick={confirmStaffDialog}>{staffDialog.mode === 'replace' ? 'Confirmar reemplazo' : 'Agregar al parte'}</button></div>
           </section></div>}
         </>}
-        {newPartStep === 2 && selectedOperation?.allows_inputs && selectedLot && <DoseEditor lot={selectedLot} operation={selectedOperation} operations={catalogs.operations} inputs={catalogs.inputs} lines={inputLines} declared={Number(quantity || 0)} frequent={frequentInputCodes} onChange={setInputLines} />}
+        {newPartStep === 2 && selectedOperation?.allows_inputs && selectedLot && <DoseEditor lot={selectedLot} operation={selectedOperation} operations={catalogs.operations} inputs={catalogs.inputs} lines={inputLines} declared={Number(quantity || 0)} selectiveArea={Number(selectiveArea || 0)} frequent={frequentInputCodes} onChange={setInputLines} />}
         {newPartStep === 2 && selectedOperation && !selectedOperation.allows_inputs && <p className="helper-text input-unavailable">Esta tarea no admite carga de insumos.</p>}
         {newPartStep === 2 && projection.exceeds && <div className="notice warning">La cantidad del parte diario es {formatInputAmount(projection.projected)} {currentUnit}, superando el objetivo de {formatInputAmount(projection.target)} {currentUnit}. Podés guardar igualmente.</div>}
         {newPartStep === 1 && <div className="form-actions location-actions"><button className="primary-button" type="button" disabled={!farmId || !lotId || !effectiveCostCenter} onClick={() => setNewPartStep(2)}><ArrowRight size={16} /> Continuar a tarea</button></div>}
